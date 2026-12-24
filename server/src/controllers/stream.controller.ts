@@ -6,7 +6,9 @@ import type { StreamService } from '@/services/stream';
 import type { UserService } from '@/services/user';
 import type { TorrentStoreService } from '@/services/torrent-store';
 import { playSchema } from '@/schemas/play.schema';
-import { proxy } from 'hono/proxy';
+import { request as httpRequest } from 'node:http';
+import type { HttpBindings } from '@hono/node-server';
+import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { HttpStatusCode } from '@/types/http';
 import type { TorrentSourceManager } from '@/services/torrent-source';
 
@@ -88,12 +90,49 @@ export class StreamController {
     }
     const file = torrent.files[Number(fileIdx)]!;
 
-    return proxy(
-      this.torrentStoreService.getFileStreamingUrl({
-        infoHash: torrent.infoHash,
-        filePath: file.path,
-      }),
-      { headers: { ...c.req.header() } },
+    const streamingUrl = this.torrentStoreService.getFileStreamingUrl({
+      infoHash: torrent.infoHash,
+      filePath: file.path,
+    });
+    // Write the torrent server's response straight to the client instead of going through fetch():
+    // fetch() lowercases header names, and Samsung TVs only treat a stream as seekable when they
+    // see the canonical "Accept-Ranges" / "Content-Range" spelling.
+    const { incoming, outgoing } = c.env as HttpBindings;
+    const range = c.req.header('range');
+    const upstream = httpRequest(
+      streamingUrl,
+      { method: c.req.method, headers: range ? { range } : {} },
+      (response) => {
+        const headers: Record<string, string> = { 'Access-Control-Allow-Origin': '*' };
+        for (const name of FORWARDED_STREAM_HEADERS) {
+          const value = response.headers[name];
+          if (typeof value === 'string') {
+            headers[canonicalHeaderName(name)] = value;
+          }
+        }
+        outgoing.writeHead(response.statusCode ?? HttpStatusCode.INTERNAL_SERVER_ERROR, headers);
+        response.pipe(outgoing);
+      },
     );
+    upstream.on('error', () => {
+      if (!outgoing.headersSent) {
+        outgoing.writeHead(HttpStatusCode.INTERNAL_SERVER_ERROR).end();
+      } else {
+        outgoing.destroy();
+      }
+    });
+    // Stop reading from the torrent server as soon as the client goes away
+    incoming.on('close', () => upstream.destroy());
+    outgoing.on('close', () => upstream.destroy());
+    upstream.end();
+    return RESPONSE_ALREADY_SENT;
   }
 }
+
+const FORWARDED_STREAM_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
+
+const canonicalHeaderName = (name: string) =>
+  name
+    .split('-')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('-');
