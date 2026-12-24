@@ -48,9 +48,11 @@ func streamResponse(c *gin.Context, status int, length int64, contentType string
 func main() {
 	var port int
 	var downloadDir string
+	var keepPeersEnabled bool
 
 	flag.IntVar(&port, "p", 0, "Port to run the server on")
 	flag.StringVar(&downloadDir, "d", "", "Directory to store downloads")
+	flag.BoolVar(&keepPeersEnabled, "keep-peers", true, "Remember peers and reconnect to them when the peer count drops")
 
 	flag.Parse()
 
@@ -96,6 +98,9 @@ func main() {
 		}
 		<-torrent.GotInfo()
 		torrent.VerifyData()
+		if keepPeersEnabled {
+			keepPeers(torrent)
+		}
 		response := responses.TorrentToResponse(torrent)
 		c.JSON(http.StatusOK, response)
 	})
