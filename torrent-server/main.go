@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -20,6 +21,28 @@ import (
 
 type AddTorrentRequest struct {
 	Path string `json:"path"`
+}
+
+// contextReader stops waiting for torrent data once the request's context is cancelled
+// (client disconnected), so the handler returns and the torrent reader gets closed.
+type contextReader struct {
+	ctx    context.Context
+	reader bittorrent.Reader
+}
+
+func (r contextReader) Read(b []byte) (int, error) {
+	return r.reader.ReadContext(r.ctx, b)
+}
+
+// streamResponse sends the headers right away (before any torrent data is available), so the
+// client gets a response immediately and a disconnect is noticed while waiting for data.
+func streamResponse(c *gin.Context, status int, length int64, contentType string, reader io.Reader) {
+	c.Header("Content-Length", strconv.FormatInt(length, 10))
+	c.Header("Content-Type", contentType)
+	c.Status(status)
+	c.Writer.WriteHeaderNow()
+	c.Writer.Flush()
+	io.Copy(c.Writer, reader)
 }
 
 func main() {
@@ -154,6 +177,16 @@ func main() {
 
 		// Parse range header
 		rangeHeader := c.GetHeader("Range")
+
+		// No Range header: serve the whole file with 200 instead of failing with 416
+		if rangeHeader == "" {
+			reader := targetFile.NewReader()
+			defer reader.Close()
+			c.Header("Accept-Ranges", "bytes")
+			streamResponse(c, http.StatusOK, fileSize, getContentType(filepath), contextReader{c.Request.Context(), reader})
+			return
+		}
+
 		start, end, err := rangeparser.ParseRangeHeader(rangeHeader, fileSize)
 
 		if err != nil {
@@ -183,8 +216,8 @@ func main() {
 
 		// Stream the range
 		// Create a limited reader to read only the requested range
-		limitedReader := io.LimitReader(reader, end-start+1)
-		c.DataFromReader(http.StatusPartialContent, end-start+1, getContentType(filepath), limitedReader, nil)
+		limitedReader := io.LimitReader(contextReader{c.Request.Context(), reader}, end-start+1)
+		streamResponse(c, http.StatusPartialContent, end-start+1, getContentType(filepath), limitedReader)
 	})
 
 	r.Run(":" + strconv.Itoa(port))
