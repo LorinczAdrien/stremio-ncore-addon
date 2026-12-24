@@ -12,6 +12,11 @@ export const envSchema = z
     DOWNLOADS_DIR: z.string().optional(),
     NCORE_URL: z.string().url().default('https://ncore.pro'),
     CINEMETA_URL: z.string().url().default('https://v3-cinemeta.strem.io'),
+    // Download started torrents completely in the background, not just the parts being watched
+    DOWNLOAD_FULL_TORRENTS: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
   })
   .transform((env) => {
     return {

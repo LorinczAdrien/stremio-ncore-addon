@@ -28,6 +28,9 @@ export class TorrentStoreService {
         `${env.TORRENT_SERVER_PORT}`,
         '-d',
         env.DOWNLOADS_DIR,
+        // Private tracker torrents can't use DHT, and failing DHT announces flood the log
+        '-no-dht',
+        ...(env.DOWNLOAD_FULL_TORRENTS ? ['-download-all'] : []),
       ]);
       // Forward the torrent server's output, otherwise it is silently discarded
       this.torrentServerInstance.stdout.on('data', (data) =>

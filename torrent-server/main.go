@@ -17,6 +17,7 @@ import (
 	rangeparser "github.com/detarkende/stremio-ncore-addon/torrent-server/internal/range-parser"
 	responses "github.com/detarkende/stremio-ncore-addon/torrent-server/internal/responses"
 	gin "github.com/gin-gonic/gin"
+	"golang.org/x/time/rate"
 )
 
 type AddTorrentRequest struct {
@@ -48,10 +49,18 @@ func streamResponse(c *gin.Context, status int, length int64, contentType string
 func main() {
 	var port int
 	var downloadDir string
+	var downloadAll bool
+	var downloadLimit int
+	var noDHT bool
+	var noPEX bool
 	var keepPeersEnabled bool
 
 	flag.IntVar(&port, "p", 0, "Port to run the server on")
 	flag.StringVar(&downloadDir, "d", "", "Directory to store downloads")
+	flag.BoolVar(&downloadAll, "download-all", false, "Download added torrents completely, not just the parts being read")
+	flag.IntVar(&downloadLimit, "download-limit", 0, "Download rate limit in bytes per second (0 = unlimited)")
+	flag.BoolVar(&noDHT, "no-dht", false, "Disable DHT")
+	flag.BoolVar(&noPEX, "no-pex", false, "Disable peer exchange")
 	flag.BoolVar(&keepPeersEnabled, "keep-peers", true, "Remember peers and reconnect to them when the peer count drops")
 
 	flag.Parse()
@@ -70,6 +79,12 @@ func main() {
 	cfg := bittorrent.NewDefaultClientConfig()
 	cfg.DataDir = downloadDir // Store all downloads in a specific directory
 	cfg.Seed = true
+	cfg.NoDHT = noDHT
+	cfg.DisablePEX = noPEX
+	if downloadLimit > 0 {
+		// The burst must hold at least one chunk (16 KiB), or reads block forever
+		cfg.DownloadRateLimiter = rate.NewLimiter(rate.Limit(downloadLimit), max(downloadLimit, 256<<10))
+	}
 
 	client, err := bittorrent.NewClient(cfg)
 	if err != nil {
@@ -107,6 +122,9 @@ func main() {
 		}
 		<-torrent.GotInfo()
 		torrent.VerifyData()
+		if downloadAll {
+			torrent.DownloadAll()
+		}
 		if keepPeersEnabled {
 			keepPeers(torrent)
 		}
