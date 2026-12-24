@@ -29,6 +29,13 @@ export class TorrentStoreService {
         '-d',
         env.DOWNLOADS_DIR,
       ]);
+      // Forward the torrent server's output, otherwise it is silently discarded
+      this.torrentServerInstance.stdout.on('data', (data) =>
+        process.stdout.write(`[torrent-server] ${data}`),
+      );
+      this.torrentServerInstance.stderr.on('data', (data) =>
+        process.stderr.write(`[torrent-server] ${data}`),
+      );
     } else {
       let isServerUp = false,
         retryCount = 0;

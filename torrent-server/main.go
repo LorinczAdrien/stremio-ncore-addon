@@ -77,7 +77,16 @@ func main() {
 	}
 	defer client.Close()
 
-	r := gin.Default()
+	// No per-request logging: the output is forwarded to the addon's log
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.Use(gin.Recovery())
+
+	// Human-readable client status: peers, trackers and piece state per torrent
+	r.GET("/status", func(c *gin.Context) {
+		c.Header("Content-Type", "text/plain; charset=utf-8")
+		client.WriteStatus(c.Writer)
+	})
 
 	r.GET("/torrents", func(c *gin.Context) {
 		torrents := client.Torrents()
