@@ -12,7 +12,8 @@ export const envSchema = z
     DOWNLOADS_DIR: z.string().optional(),
     NCORE_URL: z.string().url().default('https://ncore.pro'),
     CINEMETA_URL: z.string().url().default('https://v3-cinemeta.strem.io'),
-    // Download started torrents completely in the background, not just the parts being watched
+    // Download started torrents completely in the background, not just the parts being watched.
+    // The background downloads pause while something is streaming, so the film being watched gets the bandwidth.
     DOWNLOAD_FULL_TORRENTS: z
       .enum(['true', 'false'])
       .default('false')

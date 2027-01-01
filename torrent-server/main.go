@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	bittorrent "github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/types/infohash"
@@ -54,6 +55,7 @@ func main() {
 	var noDHT bool
 	var noPEX bool
 	var keepPeersEnabled bool
+	var resumeDelay time.Duration
 
 	flag.IntVar(&port, "p", 0, "Port to run the server on")
 	flag.StringVar(&downloadDir, "d", "", "Directory to store downloads")
@@ -62,6 +64,7 @@ func main() {
 	flag.BoolVar(&noDHT, "no-dht", false, "Disable DHT")
 	flag.BoolVar(&noPEX, "no-pex", false, "Disable peer exchange")
 	flag.BoolVar(&keepPeersEnabled, "keep-peers", true, "Remember peers and reconnect to them when the peer count drops")
+	flag.DurationVar(&resumeDelay, "stream-resume-delay", 3*time.Minute, "With -download-all: resume background downloads this long after the last stream ends")
 
 	flag.Parse()
 
@@ -91,6 +94,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer client.Close()
+
+	// With -download-all, pause background downloads while something is streaming
+	var gate *streamGate
+	if downloadAll {
+		gate = newStreamGate(client, resumeDelay)
+	}
 
 	// No per-request logging: the output is forwarded to the addon's log
 	gin.SetMode(gin.ReleaseMode)
@@ -124,6 +133,7 @@ func main() {
 		torrent.VerifyData()
 		if downloadAll {
 			torrent.DownloadAll()
+			gate.added(torrent)
 		}
 		if keepPeersEnabled {
 			keepPeers(torrent)
@@ -203,6 +213,9 @@ func main() {
 			c.Header("Accept-Ranges", "bytes")
 			return
 		}
+
+		gate.begin(torrent)
+		defer gate.end(torrent)
 
 		// Get file size
 		fileSize := targetFile.Length()
